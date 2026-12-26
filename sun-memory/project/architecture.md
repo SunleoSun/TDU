@@ -13,7 +13,8 @@ Rust is the primary implementation language.
 - `crates/tdu-assets` will own confirmed semantic relationships between formats, such as model -> material -> texture. Do not duplicate binary parsing there.
 - `crates/tdu-cli` exposes command-line workflows built on the libraries.
 - `crates/tdu-viewer` is the interactive viewer/editor path and must consume canonical library APIs rather than implement private parsers.
-- `crates/suntdu-runtime` is reserved for the 32-bit in-process mod/ASI path for the original game.
+- `crates/suntdu-runtime` owns the 32-bit in-process runtime hooks for the original game.
+- `crates/suntdu-d3d9-probe` remains the development D3D9 proxy/instrumentation bootstrap. The first opt-in road proof links `suntdu-runtime` into this proxy only to get runtime code into the retail process without committing to the proxy as the long-term semantic owner.
 - `research/` is for external reference checkouts such as OpenTDU, TDUF and TDUF.next.
 - Research findings and decisions belong in `sun-memory/`, not a `notes/` directory.
 - `assets/source/` owns authored reusable procedural inputs such as masks and base layers.

@@ -5,5 +5,9 @@
 //! viewer, future asset host and runtime integration.
 
 pub mod procedural;
+pub mod road_evidence;
+pub mod terrain;
+pub mod world;
+pub mod world_scene;
 
 pub use tdu_formats;

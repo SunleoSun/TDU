@@ -1,5 +1,6 @@
-$ErrorActionPreference = 'SilentlyContinue'
+param([System.Diagnostics.Process]$OwnedGame)
 
+$ErrorActionPreference = if ($null -ne $OwnedGame) { 'Stop' } else { 'SilentlyContinue' }
 $gameDir = Join-Path $PSScriptRoot 'game'
 $gameExe = Join-Path $gameDir 'TestDriveUnlimited.exe'
 
@@ -93,10 +94,12 @@ public static class TduWindow
 }
 '@
 
-Get-Process TestDriveUnlimited -ErrorAction SilentlyContinue | Stop-Process -Force
-
-$game = Start-Process $gameExe -ArgumentList '-w' -WorkingDirectory $gameDir -PassThru
-
+if ($null -ne $OwnedGame) {
+    $game = $OwnedGame
+} else {
+    Get-Process TestDriveUnlimited -ErrorAction SilentlyContinue | Stop-Process -Force
+    $game = Start-Process $gameExe -ArgumentList '-w' -WorkingDirectory $gameDir -PassThru
+}
 # TDU adjusts/recreates its window during startup. Re-apply borderless briefly
 # so the final game window fills the monitor without switching to legacy fullscreen.
 for ($i = 0; $i -lt 40; $i++) {

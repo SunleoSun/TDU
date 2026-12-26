@@ -1,0 +1,13 @@
+# External research references.
+[submodule "research/tduf-next"]
+	path = research/tduf-next
+	url = https://github.com/djey47/tduf-next.git
+	branch = master
+[submodule "research/opentdu"]
+	path = research/opentdu
+	url = https://github.com/opentestdriveunlimited/OpenTestDriveUnlimited.git
+	branch = main
+[submodule "research/tduf"]
+	path = research/tduf
+	url = https://github.com/djey47/tduf.git
+	branch = master

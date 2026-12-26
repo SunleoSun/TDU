@@ -1,1 +1,9 @@
+pub mod bnk;
+pub mod geometry_3dg;
+pub mod material_2dm;
+pub mod pmi;
+pub mod render_file;
+pub mod road_patch;
+pub mod road_sr20;
+pub mod scene_3dd;
 pub mod texture_2db;

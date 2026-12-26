@@ -10,6 +10,7 @@ use std::time::Instant;
 use tdu_assets::procedural::{
     TextureRecipe, WorldChunk, chunk_cache_key, generate_asphalt_chunk, generate_asphalt_region,
 };
+use tdu_formats::bnk::Bnk;
 use tdu_formats::texture_2db::Texture2Db;
 
 fn main() -> ExitCode {
@@ -32,6 +33,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
 
     match command.to_string_lossy().as_ref() {
+        "bnk-info" => {
+            let input = required_path(args.next(), "input .bnk path")?;
+            ensure_no_extra_args(args)?;
+            bnk_info(&input)
+        }
         "texture-info" => {
             let input = required_path(args.next(), "input .2DB path")?;
             ensure_no_extra_args(args)?;
@@ -122,6 +128,28 @@ fn ensure_no_extra_args(mut args: impl Iterator<Item = OsString>) -> Result<(), 
     Ok(())
 }
 
+fn bnk_info(path: &Path) -> Result<(), Box<dyn Error>> {
+    let bytes = fs::read(path)?;
+    let bank = Bnk::parse(&bytes)?;
+    let header = bank.header();
+
+    println!("file: {}", path.display());
+    println!("entries: {}", header.entry_count);
+    println!("creation year: {}", header.creation_year);
+    println!("declared size: {}", header.declared_size);
+    println!("actual size: {}", bytes.len());
+    println!("section alignment: {}", header.section_alignment);
+    println!("data alignment: {}", header.data_alignment);
+    println!("data offset: 0x{:x}", header.data_offset);
+    for entry in bank.entries() {
+        println!(
+            "{:04}: group=0x{:04x} subtype=0x{:04x} offset=0x{:x} size={}",
+            entry.index, entry.kind.group, entry.kind.subtype, entry.offset, entry.size
+        );
+    }
+    Ok(())
+}
+
 fn texture_info(path: &Path) -> Result<(), Box<dyn Error>> {
     let bytes = fs::read(path)?;
     let texture = Texture2Db::parse(&bytes)?;
@@ -130,6 +158,7 @@ fn texture_info(path: &Path) -> Result<(), Box<dyn Error>> {
     println!("name: {}", texture.name);
     println!("size: {}x{}", texture.width, texture.height);
     println!("mips: {}", texture.mip_count);
+    println!("header mip count: {}", texture.header_mip_count);
     println!("header mip shadow: {}", texture.header_mip_shadow);
     println!("compression: {}", texture.compression);
     println!("declared file size: {}", texture.declared_file_size);
@@ -237,10 +266,11 @@ fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), Bo
 fn print_usage() {
     println!(
         "SunTDU CLI\n\n\
-         Usage:\n  \
-         tdu-cli texture-info <input.2DB>\n  \
-         tdu-cli texture-export <input.2DB> <output.png>\n  \
-                  tdu-cli procedural-asphalt <seed|0xhex> <chunk-x> <chunk-y> <resolution> <output.png>\n  \
-         tdu-cli procedural-region <seed|0xhex> <center-x> <center-y> <resolution> <radius> <output.png>"
+Usage:\n \
+  tdu-cli bnk-info <input.bnk>\n \
+  tdu-cli texture-info <input.2DB>\n \
+  tdu-cli texture-export <input.2DB> <output.png>\n \
+  tdu-cli procedural-asphalt <seed|0xhex> <chunk-x> <chunk-y> <resolution> <output.png>\n \
+  tdu-cli procedural-region <seed|0xhex> <center-x> <center-y> <resolution> <radius> <output.png>"
     );
 }

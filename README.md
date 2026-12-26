@@ -75,3 +75,13 @@ Export the base mip to PNG:
     cargo run -p tdu-cli -- texture-export game/Euro/Bnk/FX/setgrass.2DB local-output/setgrass.png
 
 The TDU .2DB view now includes zoom presets, a zoom slider, checkerboard background and alpha-only inspection.
+
+## World terrain lab
+
+The World tab assembles real TDU 1.66A Hawaii sector terrain through tdu-assets, including the decoded 257x257 height grid, five-layer terrain material and CommonWorld detail textures.
+
+World navigation uses the recovered retail 11x9 area / 8x8 sector grid and TDU camera axes. Moving the X/Z camera target or dragging the terrain automatically updates the center sector. Radius 0..2 sector neighbourhoods are parsed asynchronously with one active worker and latest-target coalescing, reuse overlapping decoded sectors, evict sectors/templates outside the new demand set, and reject stale background results after a newer camera request.
+
+The World terrain viewport now uses a custom wgpu render callback with indexed triangles and a hardware depth buffer instead of egui polygon painting. Terrain colours still come from the recovered retail HEIGHTMAPCOLOR, HEIGHTMAPCONTRAST near-distance shade lift and linear fog equations, initialized from game/Euro/Bnk/FX/Weather.ini DEFAULT.
+
+The world-overlay path resolves real non-heightmap CommonWorld/sector 3DD instance definitions through their LOD object hashes into generic 3DG triangle meshes. Impostor/vegetation and dynamic PMI placements use those resolved meshes with recovered PMI transforms; unresolved templates fall back to debug markers. An earlier complete Hawaii scan resolved 640 of 650 unique candidate template hashes, covering 451,275 unique model vertices and 909,351 indices; this is historical coverage evidence, not a current per-frame LOD proof. Static subtype-0x0e PMI remains a marker path because it uses retail's separate scenaric/actor template system. Native object materials and texture roles, selected direct sector render instances, RoadPatch overlays, and SR20 corridor geometry are supported where decoded. Exact retail shader/LOD parity and spatially selective road texture replacement remain later work.

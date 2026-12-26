@@ -4,7 +4,11 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
-eframe = "0.33"
+eframe = { version = "0.33", features = ["wgpu"] }
+egui-wgpu = "0.33"
+bytemuck = { version = "1", features = ["derive"] }
 png = "0.17"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
 tdu-assets = { path = "../tdu-assets" }
 tdu-formats = { path = "../tdu-formats" }
+suntdu-runtime = { path = "../suntdu-runtime" }

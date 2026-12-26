@@ -18,6 +18,7 @@ rustc-ice-*.txt
 game
 local-output/
 assets/generated/
+*.log
 
 # RustRover
 # JetBrains specific template is maintained in a separate JetBrains.gitignore that can

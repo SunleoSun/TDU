@@ -814,6 +814,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "parking_lot",
  "percent-encoding",
+ "pollster",
  "profiling",
  "raw-window-handle",
  "static_assertions",
@@ -821,6 +822,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+ "wgpu",
  "windows-sys 0.61.2",
  "winit",
 ]
@@ -2302,6 +2304,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pollster"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
+
+[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2757,10 +2765,16 @@ checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
 [[package]]
 name = "suntdu-d3d9-probe"
 version = "0.1.0"
+dependencies = [
+ "suntdu-runtime",
+]
 
 [[package]]
 name = "suntdu-runtime"
 version = "0.1.0"
+dependencies = [
+ "tdu-formats",
+]
 
 [[package]]
 name = "syn"
@@ -2820,10 +2834,14 @@ version = "0.1.0"
 name = "tdu-viewer"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "eframe",
+ "egui-wgpu",
  "png 0.17.16",
+ "suntdu-runtime",
  "tdu-assets",
  "tdu-formats",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

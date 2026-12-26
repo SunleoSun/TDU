@@ -24,7 +24,8 @@ Keep the known-good Windows 11 startup path for this Test Drive Unlimited 1.66A 
 - Launch with `Start TDU - Windows 11.cmd` from the TDU workspace root.
 - The CMD starts `Start TDU - Windows 11.ps1`.
 - The PowerShell launcher runs `game/TestDriveUnlimited.exe -w`, strips the standard window frame, and resizes the game to the monitor bounds while keeping the working windowed Direct3D path.
-- Borderless validation on this machine confirmed a responsive `Test Drive Unlimited` process, no standard border, and a 1920x1080 game window exactly filling the 1920x1080 monitor.
+- Borderless validation on this machine confirmed a responsive `Test Drive Unlimited` process, no standard border, and a 1920x1080 game window exactly filling the 1920x1080 monitor. This base launcher alone still leaves TDU's internal D3D9 backbuffer at 1280x720 and stretches it to the borderless window.
+- The opt-in `Start SunTDU - Road Proof.ps1/.cmd` path loads the development D3D9 bootstrap and sets `SUNTDU_BACKBUFFER_WIDTH/HEIGHT` from the primary monitor. Its CreateDevice hook changes the real windowed backbuffer request from 1280x720 to 1920x1080 on this machine; a live smoke confirmed both device creations succeed at 1920x1080.
 - Keep helper scripts/programs at the TDU workspace root, not inside `game`.
 
 ## Intro videos

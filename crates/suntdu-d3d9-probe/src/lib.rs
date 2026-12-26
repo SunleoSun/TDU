@@ -50,6 +50,7 @@ type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
 type LockRectFn =
     unsafe extern "system" fn(*mut c_void, u32, *mut LockedRect, *const c_void, u32) -> HResult;
 type UnlockRectFn = unsafe extern "system" fn(*mut c_void, u32) -> HResult;
+
 type SetTextureFn = unsafe extern "system" fn(*mut c_void, u32, *mut c_void) -> HResult;
 type UpdateTextureFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HResult;
 type GetTextureTypeFn = unsafe extern "system" fn(*mut c_void) -> i32;
@@ -69,8 +70,11 @@ const D3DLOCK_DISCARD: u32 = 0x0000_2000;
 const D3DRTYPE_TEXTURE: i32 = 3;
 const D3DRTYPE_CUBETEXTURE: i32 = 5;
 
-const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+const PAGE_READWRITE: u32 = 0x04;
+const DLL_PROCESS_ATTACH: u32 = 1;
+const RETAIL_WORLD_VIEWER_ENV_NAME: &[u8] = b"SUNTDU_RETAIL_WORLD_VIEWER\0";
 const D3D9_CREATE_DEVICE_INDEX: usize = 16;
+
 const DEVICE_CREATE_TEXTURE_INDEX: usize = 23;
 const DEVICE_CREATE_VOLUME_TEXTURE_INDEX: usize = 24;
 const DEVICE_CREATE_CUBE_TEXTURE_INDEX: usize = 25;
@@ -81,6 +85,7 @@ static REAL_D3D9: OnceLock<usize> = OnceLock::new();
 static REAL_DIRECT3D_CREATE9: OnceLock<usize> = OnceLock::new();
 static REAL_D3DPERF_SET_OPTIONS: OnceLock<usize> = OnceLock::new();
 static ORIGINAL_CREATE_DEVICE: AtomicUsize = AtomicUsize::new(0);
+static VTABLE_PATCH_LOCK: Mutex<()> = Mutex::new(());
 static ORIGINAL_CREATE_TEXTURE: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_CREATE_VOLUME_TEXTURE: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_CREATE_CUBE_TEXTURE: AtomicUsize = AtomicUsize::new(0);
@@ -168,6 +173,7 @@ unsafe extern "system" {
     ) -> Bool;
     fn GetCurrentProcessId() -> u32;
     fn GetCurrentProcess() -> *mut c_void;
+    fn GetEnvironmentVariableW(name: *const u16, buffer: *mut u16, size: u32) -> u32;
 }
 
 #[link(name = "psapi")]
@@ -185,13 +191,13 @@ fn log_path() -> PathBuf {
 
 fn log_file() -> &'static Option<Mutex<File>> {
     LOG.get_or_init(|| {
-        OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(log_path())
-            .ok()
-            .map(Mutex::new)
+        if suntdu_runtime::road_zone_observe_requested() {
+            OpenOptions::new().create_new(true).write(true)
+                .open(suntdu_runtime::road_zone_log_path(true)?).ok().map(Mutex::new)
+        } else {
+            OpenOptions::new().create(true).write(true).truncate(true)
+                .open(log_path()).ok().map(Mutex::new)
+        }
     })
 }
 
@@ -204,6 +210,21 @@ fn log_line(line: &str) {
     };
     let _ = writeln!(file, "{line}");
     let _ = file.flush();
+}
+
+fn backbuffer_override() -> Option<(u32, u32)> {
+    let width = std::env::var("SUNTDU_BACKBUFFER_WIDTH")
+        .ok()?
+        .parse()
+        .ok()?;
+    let height = std::env::var("SUNTDU_BACKBUFFER_HEIGHT")
+        .ok()?
+        .parse()
+        .ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
 }
 
 unsafe fn real_d3d9_module() -> *mut c_void {
@@ -229,53 +250,55 @@ unsafe fn real_symbol(name: &'static [u8]) -> usize {
     unsafe { GetProcAddress(module, name.as_ptr().cast()) as usize }
 }
 
+fn can_publish_original(published: usize, current: usize) -> bool {
+    current != 0 && (published == 0 || published == current)
+}
+
 unsafe fn patch_vtable_entry(
     object: *mut c_void,
     index: usize,
     replacement: usize,
     original: &AtomicUsize,
-) {
-    if object.is_null() {
-        return;
-    }
-
+) -> bool {
+    if object.is_null() { return false; }
+    let Ok(_guard) = VTABLE_PATCH_LOCK.lock() else { return false; };
     let vtable = unsafe { *(object as *mut *mut usize) };
-    if vtable.is_null() {
-        return;
-    }
-
+    if vtable.is_null() { return false; }
     let slot = unsafe { vtable.add(index) };
-    let current = unsafe { *slot };
-    if current == replacement {
-        return;
+    if slot as usize % size_of::<usize>() != 0 { return false; }
+    let atomic = unsafe { &*(slot as *const AtomicUsize) };
+    let current = atomic.load(Ordering::Acquire);
+    let published = original.load(Ordering::Acquire);
+    if current == replacement { return published != 0; }
+    if !can_publish_original(published, current) {
+        log_line(&format!("VTABLE_HOOK_REJECT index={index} differing or missing original"));
+        return false;
     }
-
-    let _ = original.compare_exchange(0, current, Ordering::SeqCst, Ordering::SeqCst);
 
     let mut old_protect = 0u32;
-    let changed = unsafe {
-        VirtualProtect(
-            slot.cast(),
-            size_of::<usize>(),
-            PAGE_EXECUTE_READWRITE,
-            &mut old_protect,
-        )
-    };
-    if changed == 0 {
-        return;
+    if unsafe { VirtualProtect(slot.cast(), size_of::<usize>(), PAGE_READWRITE, &mut old_protect) } == 0 {
+        return false;
     }
-
-    unsafe {
-        ptr::write(slot, replacement);
-    }
-
+    // Publish the exact original before any dispatch can reach the replacement.
+    if published == 0 { original.store(current, Ordering::Release); }
+    let changed = atomic.compare_exchange(current, replacement, Ordering::AcqRel, Ordering::Acquire).is_ok();
     let mut ignored = 0u32;
-    let _ = unsafe { VirtualProtect(slot.cast(), size_of::<usize>(), old_protect, &mut ignored) };
+    let restored = unsafe { VirtualProtect(slot.cast(), size_of::<usize>(), old_protect, &mut ignored) } != 0;
+    if !restored {
+        log_line(&format!("VTABLE_HOOK_FATAL index={index} page protection restoration failed"));
+        // Never continue an opt-in diagnostic with unreconciled page protection.
+        std::process::abort();
+    }
+    if !changed || atomic.load(Ordering::Acquire) != replacement {
+        log_line(&format!("VTABLE_HOOK_REJECT index={index} slot changed during installation"));
+        return false;
+    }
+    true
 }
 
-unsafe fn hook_device(device: *mut c_void) {
+unsafe fn hook_device(device: *mut c_void) -> bool {
     unsafe {
-        patch_vtable_entry(
+        let create_texture_hooked = patch_vtable_entry(
             device,
             DEVICE_CREATE_TEXTURE_INDEX,
             hook_create_texture as usize,
@@ -301,6 +324,7 @@ unsafe fn hook_device(device: *mut c_void) {
                 &ORIGINAL_SET_TEXTURE,
             );
         }
+        create_texture_hooked
     }
 }
 
@@ -320,7 +344,19 @@ unsafe extern "system" fn hook_create_device(
     let original: CreateDeviceFn = unsafe { transmute(original) };
 
     if !params.is_null() {
-        let pp = unsafe { &*params };
+        let pp = unsafe { &mut *params };
+        let requested_width = pp.back_buffer_width;
+        let requested_height = pp.back_buffer_height;
+        if !suntdu_runtime::road_zone_observe_requested() && pp.windowed != 0
+            && let Some((width, height)) = backbuffer_override()
+        {
+            pp.back_buffer_width = width;
+            pp.back_buffer_height = height;
+            log_line(&format!(
+                "CREATE_DEVICE override backbuffer={}x{} -> {}x{}",
+                requested_width, requested_height, width, height
+            ));
+        }
         log_line(&format!(
             "CREATE_DEVICE request adapter={} type={} behavior=0x{:08X} windowed={} backbuffer={}x{} format={} count={} refresh={} interval=0x{:08X}",
             adapter,
@@ -360,12 +396,19 @@ unsafe extern "system" fn hook_create_device(
     ));
 
     if !device.is_null() {
-        unsafe { hook_device(device) };
-        if allocation_probe_enabled() {
-            unsafe { run_allocation_probe(device) };
-        }
-        if upload_probe_enabled() {
-            unsafe { run_upload_probe(device) };
+        if suntdu_runtime::road_zone_observe_requested() {
+            match unsafe { suntdu_runtime::road_zone_hook_device(device, real_d3d9_module()) } {
+                Ok(()) => log_line("ROAD_ZONE_DEVICE_OBSERVER_READY"),
+                Err(error) => log_line(&format!("ROAD_ZONE_DEVICE_OBSERVER_REJECTED {error}")),
+            }
+        } else {
+            let create_texture_hooked = unsafe { hook_device(device) };
+            if create_texture_hooked && allocation_probe_enabled() {
+                unsafe { run_allocation_probe(device) };
+            }
+            if create_texture_hooked && upload_probe_enabled() {
+                unsafe { run_upload_probe(device) };
+            }
         }
     }
 
@@ -969,6 +1012,39 @@ unsafe fn run_allocation_probe(device: *mut c_void) {
     ));
 }
 
+fn loader_flag_enabled(name: &[u8]) -> bool {
+    // Kernel32 and fixed stack buffers only on the DLL loader-lock path.
+    if name.len() > 64 || name.last() != Some(&0) { return false; }
+    let mut wide_name = [0u16; 64];
+    for (out, &byte) in wide_name.iter_mut().zip(name) { *out = u16::from(byte); }
+    let mut value = [0u16; 128];
+    let len = unsafe { GetEnvironmentVariableW(wide_name.as_ptr(), value.as_mut_ptr(), value.len() as u32) } as usize;
+    if len == 0 || len >= value.len() { return false; }
+    let mut ascii = [0u8; 128];
+    for (out, &unit) in ascii.iter_mut().zip(&value[..len]) {
+        if unit > 0x7f { return false; }
+        *out = unit as u8;
+    }
+    std::str::from_utf8(&ascii[..len]).is_ok_and(suntdu_runtime::env_flag_value_enabled)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DllMain(
+    _module: *mut c_void,
+    reason: u32,
+    _reserved: *mut c_void,
+) -> Bool {
+    if reason == DLL_PROCESS_ATTACH
+        && !loader_flag_enabled(b"SUNTDU_ROAD_ZONE_OBSERVE\0")
+        && loader_flag_enabled(RETAIL_WORLD_VIEWER_ENV_NAME)
+        && suntdu_runtime::prepare_early_world_viewer().is_err() {
+        // The imported DLL cannot safely initialize this opt-in native mode.
+        // Return FALSE instead of allowing a partially initialized game.
+        return 0;
+    }
+    1
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Direct3DCreate9(sdk_version: u32) -> *mut c_void {
     let address =
@@ -977,6 +1053,12 @@ pub unsafe extern "system" fn Direct3DCreate9(sdk_version: u32) -> *mut c_void {
         return ptr::null_mut();
     }
 
+    let runtime_status = suntdu_runtime::install();
+    if let Err(error) = &runtime_status
+        && suntdu_runtime::native_patch_requested() {
+        log_line(&format!("SUNTDU_RUNTIME_FATAL {error}; refusing native-patched gameplay"));
+        std::process::abort();
+    }
     let real: Direct3DCreate9Fn = unsafe { transmute(address) };
     let object = unsafe { real(sdk_version) };
 
@@ -985,6 +1067,10 @@ pub unsafe extern "system" fn Direct3DCreate9(sdk_version: u32) -> *mut c_void {
         unsafe { GetCurrentProcessId() },
         sdk_version
     ));
+    match runtime_status {
+        Ok(status) => log_line(&format!("SUNTDU_RUNTIME {status}")),
+        Err(error) => log_line(&format!("SUNTDU_RUNTIME_ERROR {error}")),
+    }
 
     unsafe {
         patch_vtable_entry(
@@ -1008,4 +1094,16 @@ pub unsafe extern "system" fn D3DPERF_SetOptions(options: u32) {
 
     let real: D3dPerfSetOptionsFn = unsafe { transmute(address) };
     unsafe { real(options) };
+}
+
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn different_vtable_original_is_never_reused() {
+        assert!(super::can_publish_original(0, 100));
+        assert!(super::can_publish_original(100, 100));
+        assert!(!super::can_publish_original(100, 200));
+        assert!(!super::can_publish_original(0, 0));
+    }
 }
